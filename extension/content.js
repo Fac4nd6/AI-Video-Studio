@@ -227,9 +227,73 @@
     }
   }
 
+  function getRateLimitMessage() {
+    const visiblePageText = (document.body?.innerText || "").replace(/\s+/g, " ");
+    const pageMatch = visiblePageText.match(
+      /you are asking too fast\.?\s*please slow down and try again\.?/i
+    );
+    if (pageMatch) return pageMatch[0];
+
+    const indicators = [...document.querySelectorAll(
+      '[role="alert"], [role="alertdialog"], [role="status"], [role="dialog"], [aria-live]'
+    )].filter(isVisible);
+    return indicators
+      .flatMap(element => [
+        (element.innerText || "").trim(),
+        (element.getAttribute("aria-label") || "").trim()
+      ])
+      .find(text => /you are asking too fast\.?\s*please slow down and try again\.?/i.test(text)) ?? "";
+  }
+
+  function findTryAgainButton() {
+    return [...document.querySelectorAll('button, [role="button"]')].find(element => {
+      if (!isVisible(element) || element.disabled || element.getAttribute("aria-disabled") === "true") {
+        return false;
+      }
+      return [
+        element.getAttribute("aria-label") || "",
+        element.getAttribute("title") || "",
+        element.innerText || ""
+      ].some(label => /^try again$/i.test(label.trim().replace(/\s+/g, " ")));
+    }) ?? null;
+  }
+
+  function hasGenerationBusySignal() {
+    return [...document.querySelectorAll('[aria-busy="true"], [role="progressbar"]')]
+      .some(isVisible);
+  }
+
+  function getRetryClickTarget() {
+    const rateLimitMessage = getRateLimitMessage();
+    if (rateLimitMessage) {
+      return { ok: false, rateLimited: true, message: rateLimitMessage };
+    }
+    const button = findTryAgainButton();
+    if (!button) {
+      return { ok: false, message: "No se encontró un botón Try again visible y habilitado." };
+    }
+    if (generationWatch) {
+      generationWatch.retryBusyBefore = hasGenerationBusySignal();
+      const editor = document.querySelector(FLOW_SELECTORS.promptInput);
+      const generateButton = document.querySelector(FLOW_SELECTORS.generateButton);
+      generationWatch.retryControlsAvailableBefore = Boolean(
+        editor && generateButton && isVisible(editor) && isVisible(generateButton)
+      );
+    }
+    const rect = button.getBoundingClientRect();
+    const x = rect.left + rect.width / 2;
+    const y = rect.top + rect.height / 2;
+    if (rect.width <= 0 || rect.height <= 0 ||
+        x < 0 || y < 0 || x >= window.innerWidth || y >= window.innerHeight) {
+      return { ok: false, message: "Try again está fuera del área visible; no se hizo clic." };
+    }
+    return { ok: true, clickTarget: { x, y } };
+  }
+
   function clearGenerationWatch() {
     if (!generationWatch) return;
     clearTimeout(generationWatch.timeoutId);
+    clearTimeout(generationWatch.retryStartTimeoutId);
     generationWatch = null;
   }
 
@@ -253,13 +317,66 @@
     const watch = generationWatch;
     if (!watch?.clickIssued) return;
 
+    const rateLimitMessage = getRateLimitMessage();
+    if (rateLimitMessage) {
+      finishGenerationWatch(
+        "FLOW_RATE_LIMITED",
+        rateLimitMessage
+      );
+      return;
+    }
+
+    if (watch.retryStartPending) {
+      const editor = document.querySelector(FLOW_SELECTORS.promptInput);
+      const button = document.querySelector(FLOW_SELECTORS.generateButton);
+      const controlsUnavailable = !editor || !button ||
+        !isVisible(editor) || !isVisible(button) || button.disabled;
+      const busyStarted = hasGenerationBusySignal() && !watch.retryBusyBefore;
+      const controlsChanged = controlsUnavailable && watch.retryControlsAvailableBefore;
+      if (!findTryAgainButton() && (busyStarted || controlsChanged)) {
+        watch.retryStartPending = false;
+        watch.baselineSources = new Set(
+          [...document.querySelectorAll(FLOW_SELECTORS.generationResult)]
+            .map(getResultSource)
+            .filter(Boolean)
+        );
+        watch.sawControlsUnavailable = controlsUnavailable;
+        watch.newResult = null;
+        watch.retryButtonWasHidden = true;
+        watch.retryBusyBefore = false;
+        watch.retryControlsAvailableBefore = false;
+        watch.retrySignalSent = false;
+        clearTimeout(watch.retryStartTimeoutId);
+        watch.retryStartTimeoutId = null;
+        chrome.runtime.sendMessage({
+          type: "FLOW_GENERATION_RETRY_STARTED",
+          promptId: watch.promptId
+        }).catch(error => console.warn("AI Video Studio: no se pudo confirmar el reintento de Flow.", error));
+      }
+      return;
+    }
+
     const alert = [...document.querySelectorAll('[role="alert"], [role="alertdialog"]')]
       .find(isVisible);
+    const tryAgainButton = findTryAgainButton();
+    if (!tryAgainButton) watch.retryButtonWasHidden = true;
+    if (tryAgainButton && watch.retryButtonWasHidden) {
+      if (!watch.retrySignalSent) {
+        watch.retrySignalSent = true;
+        const message = (alert?.innerText || alert?.getAttribute("aria-label") || "").trim();
+        chrome.runtime.sendMessage({
+          type: "FLOW_GENERATION_RETRY_AVAILABLE",
+          promptId: watch.promptId,
+          message: message || "Flow mostró un botón Try again durante la generación."
+        }).catch(error => console.warn("AI Video Studio: no se pudo notificar el error recuperable de Flow.", error));
+      }
+      return;
+    }
     if (alert) {
       const message = (alert.innerText || alert.getAttribute("aria-label") || "").trim();
       finishGenerationWatch(
         "FLOW_GENERATION_UNKNOWN",
-        message || "Flow mostró una alerta durante la generación; verificá el resultado."
+        message || "Flow mostró una alerta sin un botón Try again; verificá el resultado."
       );
       return;
     }
@@ -327,9 +444,42 @@
       sawControlsUnavailable: false,
       newResult: null,
       clickIssued: false,
+      retrySignalSent: false,
+      retryButtonWasHidden: !findTryAgainButton(),
+      retryStartPending: false,
+      retryStartTimeoutId: null,
       timeoutId: null
     };
     return { ok: true };
+  }
+
+  function confirmGenerationRetryClick(promptId) {
+    if (!generationWatch || generationWatch.promptId !== promptId || !generationWatch.clickIssued) {
+      return { ok: false, message: "No hay una generación activa para reintentar." };
+    }
+    if (getRateLimitMessage()) {
+      return {
+        ok: false,
+        rateLimited: true,
+        message: getRateLimitMessage()
+      };
+    }
+    generationWatch.retryStartPending = true;
+    generationWatch.retryStartTimeoutId = setTimeout(() => {
+      if (generationWatch?.promptId === promptId && generationWatch.retryStartPending) {
+        finishGenerationWatch(
+          "FLOW_GENERATION_UNKNOWN",
+          "No se confirmó que Try again iniciara un nuevo intento; verificá Flow antes de continuar."
+        );
+      }
+    }, 15000);
+    checkGenerationWatch();
+    return { ok: true };
+  }
+
+  function getGenerationState() {
+    const rateLimitMessage = getRateLimitMessage();
+    return { rateLimited: Boolean(rateLimitMessage), message: rateLimitMessage };
   }
 
   function confirmGenerationWatchClick(promptId) {
@@ -581,6 +731,16 @@
   }
 
   async function prepareControlledTest({ text }) {
+    const rateLimitMessage = getRateLimitMessage();
+    if (rateLimitMessage) {
+      return {
+        ok: false,
+        rateLimited: true,
+        code: "FLOW_RATE_LIMITED",
+        message: rateLimitMessage
+      };
+    }
+
     function hasInterventionAlert() {
       return [...document.querySelectorAll('[role="alert"], [role="alertdialog"]')]
         .some(element => isVisible(element));
@@ -661,6 +821,18 @@
     }
     if (message?.type === "FLOW_GENERATION_WATCH_CLICKED") {
       sendResponse(confirmGenerationWatchClick(message.promptId));
+      return;
+    }
+    if (message?.type === "FLOW_GENERATION_RETRY_TARGET") {
+      sendResponse(getRetryClickTarget());
+      return;
+    }
+    if (message?.type === "FLOW_GENERATION_RETRY_CLICKED") {
+      sendResponse(confirmGenerationRetryClick(message.promptId));
+      return;
+    }
+    if (message?.type === "FLOW_GET_GENERATION_STATE") {
+      sendResponse(getGenerationState());
       return;
     }
     if (message?.type === "FLOW_GENERATION_WATCH_CANCEL") {

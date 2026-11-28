@@ -213,6 +213,37 @@ export async function confirmGenerationWatchClick(tabId, promptId) {
   }
 }
 
+export async function getGenerationRetryTarget(tabId, promptId) {
+  try {
+    return await chrome.tabs.sendMessage(tabId, {
+      type: "FLOW_GENERATION_RETRY_TARGET",
+      promptId
+    });
+  } catch (error) {
+    return { ok: false, message: `No se pudo verificar Try again en Flow. ${error.message}` };
+  }
+}
+
+export async function confirmGenerationRetryClick(tabId, promptId) {
+  try {
+    return await chrome.tabs.sendMessage(tabId, {
+      type: "FLOW_GENERATION_RETRY_CLICKED",
+      promptId
+    });
+  } catch (error) {
+    return { ok: false, message: `No se pudo confirmar el reintento en Flow. ${error.message}` };
+  }
+}
+
+export async function getGenerationState(tabId) {
+  try {
+    const response = await chrome.tabs.sendMessage(tabId, { type: "FLOW_GET_GENERATION_STATE" });
+    return { ok: true, ...response };
+  } catch (error) {
+    return { ok: false, message: `No se pudo verificar el estado de Flow. ${error.message}` };
+  }
+}
+
 export async function cancelGenerationWatch(tabId, promptId) {
   try {
     return await chrome.tabs.sendMessage(tabId, {

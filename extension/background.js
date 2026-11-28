@@ -3,26 +3,32 @@ import {
   beginFlowObservation,
   cancelGenerationWatch,
   confirmGenerationWatchClick,
+  confirmGenerationRetryClick,
   diagnoseFlow,
   endFlowObservation,
+  getGenerationRetryTarget,
+  getGenerationState,
   getFlowStatus,
   preparePrompt,
   prepareControlledTest,
   startGenerationWatch,
   stopFlow,
 } from "./flow.js";
-import { createQueueManager } from "./queue.js";
+import { createQueueManager, NEXT_IMAGE_COUNTDOWN_ALARM } from "./queue.js";
 
 const OBSERVATION_KEY = "flowDomObservation";
 const MAX_OBSERVATION_EVENTS = 100;
 let observationWriteChain = Promise.resolve();
 const queue = createQueueManager({
   storage,
+  alarms: chrome.alarms,
   flow: {
     getFlowStatus,
     stopFlow,
     submitPrompt: startObservedQueuePrompt,
-    startControlledTest: startObservedControlledTest
+    startControlledTest: startObservedControlledTest,
+    retryGeneration: retryObservedGeneration,
+    getGenerationState
   }
 });
 
@@ -91,13 +97,13 @@ async function stopObservationSession() {
   return observation;
 }
 
-async function dispatchTrustedFlowClick(tabId, clickTarget) {
+async function dispatchTrustedFlowClick(tabId, clickTarget, targetLabel = "Start generation") {
   const { x, y } = clickTarget ?? {};
   if (!Number.isFinite(x) || !Number.isFinite(y)) {
     return {
       ok: false,
       code: "FLOW_CLICK_TARGET_INVALID",
-      message: "Flow no devolvió una posición válida para Start generation; no se hizo clic."
+      message: `Flow no devolvió una posición válida para ${targetLabel}; no se hizo clic.`
     };
   }
 
@@ -115,7 +121,7 @@ async function dispatchTrustedFlowClick(tabId, clickTarget) {
     return {
       ok: false,
       code: "FLOW_TAB_NOT_ACTIVE",
-      message: "Activá la pestaña de Google Flow antes de iniciar la prueba; no se hizo clic."
+      message: "Activá la pestaña de Google Flow para que el clic sea confiable; no se hizo clic."
     };
   }
 
@@ -187,8 +193,8 @@ async function dispatchTrustedFlowClick(tabId, clickTarget) {
       submitted: true,
       singleSceneOnly: true,
       message: cleanupError
-        ? `Se envió el clic a Start generation, pero Chrome informó un problema al cerrar la conexión de depuración: ${cleanupError.message}. Verificá Flow antes de volver a intentarlo.`
-        : "Se envió un clic real a Start generation. Verificá en Flow que haya comenzado; no se iniciarán otras escenas."
+        ? `Se envió el clic a ${targetLabel}, pero Chrome informó un problema al cerrar la conexión de depuración: ${cleanupError.message}. Verificá Flow antes de volver a intentarlo.`
+        : `Se envió un clic real a ${targetLabel}. Verificá en Flow que haya comenzado; no se iniciarán otras escenas.`
     };
   }
 
@@ -204,7 +210,7 @@ async function dispatchTrustedFlowClick(tabId, clickTarget) {
   return {
     ok: false,
     code: "FLOW_TRUSTED_CLICK_FAILED",
-    message: `Chrome no pudo enviar el clic real a Start generation. ${clickError?.message ?? cleanupError?.message ?? ""}`
+    message: `Chrome no pudo enviar el clic real a ${targetLabel}. ${clickError?.message ?? cleanupError?.message ?? ""}`
   };
 }
 
@@ -273,9 +279,37 @@ async function startObservedControlledTest(tabId, prompt) {
   return startObservedPrompt(tabId, prompt);
 }
 
+async function retryObservedGeneration(tabId, promptId) {
+  const initialTarget = await getGenerationRetryTarget(tabId, promptId);
+  if (!initialTarget?.ok) return initialTarget;
+  const target = await getGenerationRetryTarget(tabId, promptId);
+  if (!target?.ok) return target;
+
+  const clickResult = await dispatchTrustedFlowClick(tabId, target.clickTarget, "Try again");
+  if (!clickResult.ok) return clickResult;
+
+  const confirmation = await confirmGenerationRetryClick(tabId, promptId);
+  if (!confirmation.ok) {
+    return {
+      ...confirmation,
+      uncertain: true,
+      clicked: true,
+      message: `${confirmation.message} El clic ya se envió; verificá Flow antes de actuar.`
+    };
+  }
+  return {
+    ok: true,
+    message: "Se envió Try again; esperando confirmación observable de que comenzó un nuevo intento."
+  };
+}
+
 async function handleGenerationEvent(message, tabId) {
   const state = await queue.handleFlowEvent(message, tabId);
-  if (message.type === "FLOW_GENERATION_UNKNOWN" || state.queue.status !== "running") {
+  const sceneStillProcessing = state.prompts.some(prompt => prompt.status === "processing");
+  if (message.type === "FLOW_GENERATION_UNKNOWN" ||
+      message.type === "FLOW_RATE_LIMITED" ||
+      !sceneStillProcessing ||
+      !["running", "paused"].includes(state.queue.status)) {
     await stopObservationSession();
   }
   return state;
@@ -288,6 +322,13 @@ function respond(promise, sendResponse) {
   );
 }
 
+function validateIntegerSetting(value, minimum, maximum, label) {
+  if (!Number.isSafeInteger(value) || value < minimum || value > maximum) {
+    throw new Error(`${label} debe ser un número entero entre ${minimum} y ${maximum}.`);
+  }
+  return value;
+}
+
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message?.type === "FLOW_OBSERVATION_EVENT") {
     respond(
@@ -296,14 +337,20 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     );
     return true;
   }
-  if (message?.type === "FLOW_GENERATION_FINISHED" || message?.type === "FLOW_GENERATION_UNKNOWN") {
+  if ([
+    "FLOW_GENERATION_FINISHED",
+    "FLOW_GENERATION_UNKNOWN",
+    "FLOW_GENERATION_RETRY_AVAILABLE",
+    "FLOW_GENERATION_RETRY_STARTED",
+    "FLOW_RATE_LIMITED"
+  ].includes(message?.type)) {
     respond(handleGenerationEvent(message, sender.tab?.id), sendResponse);
     return true;
   }
 
   switch (message?.type) {
     case "APP_GET_STATE":
-      respond(storage.readState(), sendResponse);
+      respond(queue.restoreCountdown(), sendResponse);
       return true;
     case "APP_GET_FLOW_STATUS":
       respond(getFlowStatus(message.activeTabId), sendResponse);
@@ -331,7 +378,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         }
 
         const state = await storage.readState();
-        if (["running", "paused"].includes(state.queue.status) ||
+        if (["running", "paused", "rate_limited"].includes(state.queue.status) ||
             state.prompts.some(prompt => prompt.status === "processing")) {
           return { ok: false, message: "Detené o resolvé la cola antes de preparar un prompt." };
         }
@@ -344,7 +391,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       return true;
     case "APP_IMPORT_PROMPTS":
       respond(storage.updateState(state => {
-        if (["running", "paused"].includes(state.queue.status) ||
+        if (["running", "paused", "rate_limited"].includes(state.queue.status) ||
             state.prompts.some(prompt => prompt.status === "processing")) {
           throw new Error("Detené o pausá y resolvé la cola antes de importar otra lista.");
         }
@@ -353,6 +400,13 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           status: "idle",
           currentPromptId: null,
           activeTabId: null,
+          totalRetries: 0,
+          retryPending: false,
+          retryAt: null,
+          retryAttempt: null,
+          countdown: null,
+          rateLimitedPromptId: null,
+          lastCompletedPromptId: null,
           message: `${message.prompts.length} prompts importados.`,
           updatedAt: new Date().toISOString()
         };
@@ -360,8 +414,39 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         return state;
       }), sendResponse);
       return true;
+    case "APP_UPDATE_TIMING_SETTINGS":
+      respond(storage.updateState(state => {
+        const settings = message.settings;
+        if (!settings || typeof settings.periodicPauseEnabled !== "boolean") {
+          throw new Error("La configuración de esperas no es válida.");
+        }
+        state.settings.imageIntervalSeconds = validateIntegerSetting(
+          settings.imageIntervalSeconds,
+          1,
+          86400,
+          "El intervalo normal"
+        );
+        state.settings.periodicPauseEnabled = settings.periodicPauseEnabled;
+        state.settings.periodicPauseEveryImages = validateIntegerSetting(
+          settings.periodicPauseEveryImages,
+          1,
+          10000,
+          "La cantidad de imágenes entre pausas"
+        );
+        state.settings.periodicPauseSeconds = validateIntegerSetting(
+          settings.periodicPauseSeconds,
+          1,
+          86400,
+          "La duración de la pausa periódica"
+        );
+        return state;
+      }), sendResponse);
+      return true;
     case "APP_UPDATE_PROMPT":
       respond(storage.updateState(state => {
+        if (state.queue.status === "rate_limited") {
+          throw new Error("Flow está limitando solicitudes; esperá y usá Continuar para verificar el límite.");
+        }
         const prompt = state.prompts.find(item => item.id === message.promptId);
         if (!prompt) throw new Error("No se encontró la escena seleccionada.");
         if (prompt.status === "processing") throw new Error("No se puede editar una escena en proceso.");
@@ -400,6 +485,13 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     default:
       return false;
   }
+});
+
+chrome.alarms.onAlarm.addListener(alarm => {
+  if (alarm.name !== NEXT_IMAGE_COUNTDOWN_ALARM) return;
+  queue.handleCountdownAlarm(alarm.name).catch(error =>
+    console.error("AI Video Studio: no se pudo reanudar la cola al terminar la espera.", error)
+  );
 });
 
 chrome.runtime.onStartup.addListener(() => {

@@ -8,18 +8,33 @@ export function createInitialState() {
       status: "idle",
       currentPromptId: null,
       activeTabId: null,
+      totalRetries: 0,
+      retryPending: false,
+      retryAt: null,
+      retryAttempt: null,
+      countdown: null,
+      rateLimitedPromptId: null,
+      lastCompletedPromptId: null,
       message: "",
       updatedAt: new Date().toISOString()
     },
     settings: {
-      splitMode: "separator"
+      splitMode: "separator",
+      imageIntervalSeconds: 5,
+      periodicPauseEnabled: false,
+      periodicPauseEveryImages: 20,
+      periodicPauseSeconds: 60
     }
   };
 }
 
 export async function readState() {
   const stored = await chrome.storage.local.get(STORAGE_KEY);
-  return stored[STORAGE_KEY] ?? createInitialState();
+  const initialState = createInitialState();
+  const state = stored[STORAGE_KEY] ?? initialState;
+  state.queue = { ...initialState.queue, ...state.queue };
+  state.settings = { ...initialState.settings, ...state.settings };
+  return state;
 }
 
 export async function writeState(state) {

@@ -10,90 +10,194 @@
     <main class="app">
       <header class="header">
         <div class="brand-mark" aria-hidden="true">AV</div>
-        <div>
+        <div class="brand-copy">
           <h1>AI Video Studio</h1>
-          <p>Cola de prompts para Flow</p>
+          <p>Generación de imágenes con Flow</p>
+        </div>
+        <div class="header-status">
+          <div id="connectionCard" class="connection-badge" title="">
+            <span id="connectionDot" class="connection-dot"></span>
+            <strong id="connectionLabel">Conectando</strong>
+          </div>
+          <span id="headerStatus" class="header-state" data-state="idle">Inactiva</span>
+          <p id="connectionDetail" class="visually-hidden"></p>
         </div>
       </header>
 
-      <section class="connection-card" aria-live="polite">
-        <span id="connectionDot" class="connection-dot"></span>
-        <div>
-          <strong id="connectionLabel">Verificando Flow…</strong>
-          <p id="connectionDetail">Comprobando la conexión y el estado de la automatización…</p>
+      <section class="generation-card" aria-label="Progreso de generación">
+        <div class="generation-heading">
+          <div>
+            <span class="eyebrow">PROGRESO DE GENERACIÓN</span>
+            <h2>Imágenes generadas</h2>
+          </div>
+          <span id="progressPercent" class="progress-percent">0%</span>
         </div>
-      </section>
-
-      <section class="diagnostic-section">
-        <div class="section-heading">
-          <h2>Interfaz de Flow</h2>
-        </div>
-        <div class="diagnostic-actions">
-          <button id="diagnoseButton" class="button button-secondary" disabled>Diagnosticar (solo lectura)</button>
-          <button id="prepareButton" class="button button-secondary" disabled>Preparar próximo prompt (sin enviar)</button>
-        </div>
-        <pre id="diagnosticOutput" class="diagnostic-output" aria-live="polite">El diagnóstico no interactúa con Flow ni inicia generaciones.</pre>
-        <p id="preparationOutput" class="preparation-output" role="status">Iniciar procesa las escenas pendientes una por una y se detiene si no puede confirmar un resultado.</p>
-        <div class="diagnostic-actions observation-actions">
-          <button id="observeButton" class="button button-secondary" disabled>Observar cambios (sin generar)</button>
-          <button id="stopObservationButton" class="button" disabled>Detener observación</button>
-        </div>
-        <pre id="observationOutput" class="diagnostic-output" aria-live="polite">La cola inicia la observación automáticamente durante el procesamiento.</pre>
-      </section>
-
-      <section class="progress-section" aria-label="Progreso de la cola">
         <div class="progress-copy">
-          <span id="progressSummary">0 de 0 completados</span>
-          <span id="progressPercent">0%</span>
+          <span id="progressSummary" class="progress-summary">0 / 0</span>
+          <span class="progress-caption">completadas</span>
         </div>
-        <progress id="progressBar" value="0" max="0"></progress>
-        <p id="queueMessage" class="queue-message">Importá prompts para comenzar.</p>
+        <progress id="progressBar" value="0" max="0" aria-label="Progreso de imágenes"></progress>
+        <p id="progressDetail" class="progress-detail">Imagen actual: — · Errores: 0 · Reintentos: 0</p>
+        <div id="currentCard" class="current-card">
+          <span id="currentPromptLabel" class="eyebrow">IMAGEN ACTUAL</span>
+          <p id="currentPrompt">Sin imagen en proceso.</p>
+          <span id="generationStatus" class="status-pill">Inactiva</span>
+        </div>
+        <div id="queueMessage" class="queue-message" role="status">Importá prompts para comenzar.</div>
+        <p id="countdownStatus" class="countdown-status" aria-live="polite"></p>
+        <p id="periodicProgress" class="periodic-progress"></p>
+        <div class="controls" aria-label="Controles de generación">
+          <button id="startButton" class="button button-primary">Iniciar generación</button>
+          <button id="pauseButton" class="button">Pausar</button>
+          <button id="resumeButton" class="button">Reanudar</button>
+          <button id="stopButton" class="button button-danger">Detener</button>
+        </div>
       </section>
 
-      <section class="controls" aria-label="Controles de la cola">
-        <button id="startButton" class="button button-primary">Iniciar</button>
-        <button id="pauseButton" class="button">Pausar</button>
-        <button id="resumeButton" class="button">Continuar</button>
-        <button id="stopButton" class="button button-danger">Detener</button>
-      </section>
+      <details id="timingSettings" class="panel disclosure-panel">
+        <summary>
+          <span>Configuración de generación</span>
+          <span id="timingSettingsSummary" class="disclosure-value"></span>
+        </summary>
+        <div class="settings-content">
+          <div class="settings-group">
+            <h3>Intervalo entre imágenes</h3>
+            <label for="normalIntervalSelect">Espera después de cada imagen</label>
+            <div class="timing-input-row">
+              <select id="normalIntervalSelect">
+                <option value="5">5 segundos</option>
+                <option value="10">10 segundos</option>
+                <option value="15">15 segundos</option>
+                <option value="20">20 segundos</option>
+                <option value="30">30 segundos</option>
+                <option value="45">45 segundos</option>
+                <option value="60">60 segundos</option>
+                <option value="custom">Personalizado</option>
+              </select>
+              <input id="normalIntervalCustom" class="custom-timing-value" type="number" min="1" max="86400" step="1" aria-label="Intervalo personalizado en segundos" hidden>
+              <span class="timing-unit">s</span>
+            </div>
+            <p class="timing-help">Empieza cuando Flow confirma que la imagen terminó.</p>
+          </div>
+          <div class="settings-group">
+            <div class="settings-group-heading">
+              <h3>Pausas periódicas</h3>
+              <label class="toggle-control" for="periodicPauseEnabled">
+                <span>Activar</span>
+                <input id="periodicPauseEnabled" type="checkbox">
+              </label>
+            </div>
+            <div id="periodicPauseControls">
+              <label for="periodicPauseEverySelect">Cada cantidad de imágenes</label>
+              <div class="timing-input-row">
+                <select id="periodicPauseEverySelect">
+                  <option value="10">10 imágenes</option>
+                  <option value="15">15 imágenes</option>
+                  <option value="20">20 imágenes</option>
+                  <option value="25">25 imágenes</option>
+                  <option value="30">30 imágenes</option>
+                  <option value="50">50 imágenes</option>
+                  <option value="custom">Personalizado</option>
+                </select>
+                <input id="periodicPauseEveryCustom" class="custom-timing-value" type="number" min="1" max="10000" step="1" aria-label="Cantidad personalizada de imágenes" hidden>
+              </div>
+              <label for="periodicPauseDurationSelect">Duración de cada pausa</label>
+              <div class="timing-input-row">
+                <select id="periodicPauseDurationSelect">
+                  <option value="30">30 segundos</option>
+                  <option value="60">1 minuto</option>
+                  <option value="120">2 minutos</option>
+                  <option value="180">3 minutos</option>
+                  <option value="300">5 minutos</option>
+                  <option value="custom">Personalizado</option>
+                </select>
+                <input id="periodicPauseDurationCustom" class="custom-timing-value" type="number" min="1" max="86400" step="1" aria-label="Duración de pausa personalizada en segundos" hidden>
+              </div>
+              <p class="timing-help">La pausa larga reemplaza al intervalo normal cuando coincide.</p>
+            </div>
+          </div>
+        </div>
+      </details>
 
-      <section class="current-card">
-        <span class="eyebrow">PROMPT ACTUAL</span>
-        <p id="currentPrompt">Sin prompt en proceso.</p>
-        <span id="generationStatus" class="status-pill">Inactiva</span>
-      </section>
-
-      <section class="import-section">
+      <section class="panel import-section">
         <div class="section-heading">
-          <h2>Importar prompts</h2>
-          <span id="totalCount" class="count">0 escenas</span>
+          <div>
+            <span class="eyebrow">TU LISTA</span>
+            <h2>Importar prompts</h2>
+          </div>
+          <span id="totalCount" class="count">0 imágenes</span>
         </div>
-        <label for="promptInput">Un prompt por bloque</label>
-        <textarea id="promptInput" rows="5" placeholder="Escribí o pegá tus prompts…"></textarea>
-        <div class="import-options">
-          <label for="splitMode">Separador</label>
-          <select id="splitMode">
-            <option value="separator">Línea ---PROMPT---</option>
-            <option value="blank-lines">Líneas en blanco</option>
-          </select>
+        <label class="visually-hidden" for="promptInput">Prompts para generar imágenes</label>
+        <textarea id="promptInput" rows="4" placeholder="Pegá o escribí tus prompts…"></textarea>
+        <div class="import-actions">
+          <details class="import-format">
+            <summary>Formato de separación</summary>
+            <div class="format-control">
+              <label for="splitMode">Separar los prompts por</label>
+              <select id="splitMode">
+                <option value="separator">Línea ---PROMPT---</option>
+                <option value="blank-lines">Líneas en blanco</option>
+              </select>
+            </div>
+          </details>
           <button id="importButton" class="button button-secondary">Importar lista</button>
         </div>
       </section>
 
-      <section class="scenes-section">
+      <section class="panel queue-section">
         <div class="section-heading">
-          <h2>Escenas</h2>
+          <div>
+            <span class="eyebrow">GENERACIÓN</span>
+            <h2>Cola de imágenes</h2>
+          </div>
           <span id="completedCount" class="count">0 completadas</span>
         </div>
-        <div id="sceneList" class="scene-list"></div>
-        <label for="editPrompt">Editar escena seleccionada</label>
-        <textarea id="editPrompt" rows="3" placeholder="Seleccioná una escena para editarla…" disabled></textarea>
-        <div class="edit-actions">
-          <button id="saveEditButton" class="button button-secondary" disabled>Guardar cambios</button>
-          <button id="retryButton" class="button" disabled>Reintentar escena</button>
-          <button id="confirmCompletedButton" class="button" disabled>Confirmar completada</button>
-        </div>
+        <p id="queueEmpty" class="empty-state">Importá una lista para comenzar.</p>
+        <details id="queueDetails" class="queue-disclosure">
+          <summary id="queueDisclosureLabel">Ver imágenes de la cola</summary>
+          <div id="sceneList" class="scene-list"></div>
+        </details>
+        <details id="promptEditorDetails" class="prompt-editor">
+          <summary>Ver o editar el prompt seleccionado</summary>
+          <label for="editPrompt">Prompt completo</label>
+          <textarea id="editPrompt" rows="4" placeholder="Seleccioná una imagen para ver su prompt…" disabled></textarea>
+          <div class="edit-actions">
+            <button id="saveEditButton" class="button button-secondary" disabled>Guardar cambios</button>
+            <button id="retryButton" class="button" disabled>Reintentar imagen</button>
+            <button id="confirmCompletedButton" class="button" disabled>Confirmar completada</button>
+          </div>
+        </details>
       </section>
+
+      <section class="panel activity-section">
+        <div class="section-heading">
+          <div>
+            <span class="eyebrow">ESTADO DEL PROCESO</span>
+            <h2>Actividad</h2>
+          </div>
+        </div>
+        <div id="activityAlert" class="activity-alert" hidden></div>
+        <ol id="activityList" class="activity-list"></ol>
+      </section>
+
+      <details class="panel advanced-tools">
+        <summary>Herramientas avanzadas</summary>
+        <section class="diagnostic-section">
+          <h3>Interfaz de Flow</h3>
+          <div class="diagnostic-actions">
+            <button id="diagnoseButton" class="button button-secondary" disabled>Diagnosticar (solo lectura)</button>
+            <button id="prepareButton" class="button button-secondary" disabled>Preparar próximo prompt (sin enviar)</button>
+          </div>
+          <pre id="diagnosticOutput" class="diagnostic-output" aria-live="polite">El diagnóstico no interactúa con Flow ni inicia generaciones.</pre>
+          <p id="preparationOutput" class="preparation-output" role="status">Iniciar procesa las escenas pendientes una por una y se detiene si no puede confirmar un resultado.</p>
+          <div class="diagnostic-actions observation-actions">
+            <button id="observeButton" class="button button-secondary" disabled>Observar cambios (sin generar)</button>
+            <button id="stopObservationButton" class="button" disabled>Detener observación</button>
+          </div>
+          <pre id="observationOutput" class="diagnostic-output" aria-live="polite">La cola inicia la observación automáticamente durante el procesamiento.</pre>
+        </section>
+      </details>
+
       <p id="notice" class="notice" role="status"></p>
     </main>
     <script type="module" src="popup.js"></script>
