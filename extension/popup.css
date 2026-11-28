@@ -301,6 +301,7 @@ select { flex: 1; min-height: 34px; padding: 6px 8px; }
 .advanced-tools { padding: 0; overflow: hidden; }
 .diagnostic-section { padding: 0 13px 13px; }
 .diagnostic-section h3 { margin: 0 0 8px; }
+.clear-prompts-button { width: 100%; }
 .diagnostic-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin: 8px 0; }
 .diagnostic-actions .button { min-height: 38px; padding: 5px 7px; font-size: 9px; }
 .diagnostic-output {

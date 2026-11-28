@@ -329,6 +329,23 @@ function validateIntegerSetting(value, minimum, maximum, label) {
   return value;
 }
 
+function createIdleQueue(message) {
+  return {
+    status: "idle",
+    currentPromptId: null,
+    activeTabId: null,
+    totalRetries: 0,
+    retryPending: false,
+    retryAt: null,
+    retryAttempt: null,
+    countdown: null,
+    rateLimitedPromptId: null,
+    lastCompletedPromptId: null,
+    message,
+    updatedAt: new Date().toISOString()
+  };
+}
+
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message?.type === "FLOW_OBSERVATION_EVENT") {
     respond(
@@ -396,21 +413,19 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           throw new Error("Detené o pausá y resolvé la cola antes de importar otra lista.");
         }
         state.prompts = message.prompts;
-        state.queue = {
-          status: "idle",
-          currentPromptId: null,
-          activeTabId: null,
-          totalRetries: 0,
-          retryPending: false,
-          retryAt: null,
-          retryAttempt: null,
-          countdown: null,
-          rateLimitedPromptId: null,
-          lastCompletedPromptId: null,
-          message: `${message.prompts.length} prompts importados.`,
-          updatedAt: new Date().toISOString()
-        };
+        state.queue = createIdleQueue(`${message.prompts.length} prompts importados.`);
         state.settings.splitMode = message.splitMode;
+        return state;
+      }), sendResponse);
+      return true;
+    case "APP_CLEAR_PROMPTS":
+      respond(storage.updateState(state => {
+        if (["running", "paused", "rate_limited"].includes(state.queue.status) ||
+            state.prompts.some(prompt => prompt.status === "processing")) {
+          throw new Error("Detené o resolvé la cola antes de eliminar los prompts.");
+        }
+        state.prompts = [];
+        state.queue = createIdleQueue("La lista de prompts está vacía.");
         return state;
       }), sendResponse);
       return true;

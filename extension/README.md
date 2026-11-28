@@ -9,7 +9,7 @@
 - `content.js`: adaptador aislado para la página de Google Flow; recibe acciones y reporta eventos observables.
 - `flow.js`: interfaz entre el service worker y el content script.
 
-La vista principal del popup prioriza progreso, controles y cola de imágenes; los diagnósticos y la observación manual permanecen disponibles en **Herramientas avanzadas**.
+La vista principal del popup prioriza progreso, controles y cola de imágenes; los diagnósticos, la observación manual y la opción para eliminar todos los prompts cargados permanecen disponibles en **Herramientas avanzadas**.
 
 El popup no opera directamente sobre el DOM de Flow. La cola persiste una escena como `processing` antes de enviarla; si hay reinicio o se pierde evidencia del resultado, pasa a `waiting_user` y no vuelve a enviar la escena automáticamente. Tras verificar un resultado incierto, el usuario puede marcarla completada manualmente o reintentarla explícitamente. Detener detiene la cola y la observación, pero Flow puede seguir generando porque no se verificó un control seguro para cancelar su generación.
 

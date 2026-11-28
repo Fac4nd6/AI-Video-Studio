@@ -7,6 +7,7 @@ const elements = Object.fromEntries([
   "periodicProgress",
   "diagnoseButton", "diagnosticOutput", "prepareButton", "preparationOutput",
   "observeButton", "stopObservationButton", "observationOutput",
+  "clearPromptsButton",
   "progressBar", "progressDetail", "queueMessage", "startButton", "pauseButton", "resumeButton", "stopButton",
   "currentPrompt", "generationStatus", "promptInput", "splitMode", "importButton", "totalCount",
   "completedCount", "sceneList", "editPrompt", "saveEditButton", "retryButton",
@@ -276,6 +277,9 @@ function render() {
     !["running", "paused", "rate_limited"].includes(state.queue.status);
   elements.startButton.disabled = !canStart;
   elements.importButton.disabled = ["running", "paused", "rate_limited"].includes(state.queue.status) ||
+    state.prompts.some(prompt => prompt.status === "processing");
+  elements.clearPromptsButton.disabled = total === 0 ||
+    ["running", "paused", "rate_limited"].includes(state.queue.status) ||
     state.prompts.some(prompt => prompt.status === "processing");
   elements.pauseButton.disabled = state.queue.status !== "running";
   elements.resumeButton.disabled = !["paused", "rate_limited"].includes(state.queue.status);
@@ -618,6 +622,18 @@ elements.importButton.addEventListener("click", () => run(async () => {
   const importedState = await send("APP_IMPORT_PROMPTS", { prompts, splitMode: elements.splitMode.value });
   elements.promptInput.value = "";
   return importedState;
+}));
+
+elements.clearPromptsButton.addEventListener("click", () => run(async () => {
+  if (!state.prompts.length) return;
+  if (!confirm("Se eliminarán todos los prompts cargados y el progreso de la cola. Esta acción no se puede deshacer. ¿Continuar?")) {
+    return;
+  }
+  const clearedState = await send("APP_CLEAR_PROMPTS");
+  selectedPromptId = null;
+  elements.promptEditorDetails.open = false;
+  elements.queueDetails.open = false;
+  return clearedState;
 }));
 
 elements.saveEditButton.addEventListener("click", () => run(async () => {
